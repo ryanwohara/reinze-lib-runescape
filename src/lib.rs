@@ -7,6 +7,7 @@ mod boost;
 mod bosses;
 mod chef;
 mod clues;
+mod colors;
 mod cmb_percent;
 mod collectionlog;
 mod colosseum;

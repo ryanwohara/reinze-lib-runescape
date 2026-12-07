@@ -4,7 +4,13 @@ use anyhow::Result;
 use common::source::Source;
 
 pub fn lookup(source: Source) -> Result<Vec<String>> {
-    let categories = vec![
+    process_stats_subsection(source, "Boss", categories())
+}
+
+/// Every boss and raid hiscore row, in display order. Shared with `+compare`
+/// so its boss mode and `-kc` can never disagree about what counts as a boss.
+pub fn categories() -> Vec<crate::common::HiscoreName> {
+    vec![
         AbyssalSire,
         AlchemicalHydra,
         Amoxliatl,
@@ -77,7 +83,22 @@ pub fn lookup(source: Source) -> Result<Vec<String>> {
         Yama,
         Zalcano,
         Zulrah,
-    ];
+    ]
+}
 
-    process_stats_subsection(source, "Boss", categories)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::HiscoreName;
+
+    #[test]
+    fn categories_holds_bosses_and_raids_but_no_activities() {
+        let c = categories();
+        assert!(c.contains(&HiscoreName::Zulrah));
+        assert!(c.contains(&HiscoreName::Wintertodt));
+        assert!(c.contains(&HiscoreName::CoX));
+        assert!(!c.contains(&HiscoreName::ClueScrollAll));
+        assert!(!c.contains(&HiscoreName::LMS));
+        assert!(!c.contains(&HiscoreName::Attack));
+    }
 }
