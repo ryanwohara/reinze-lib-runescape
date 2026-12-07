@@ -450,6 +450,194 @@ pub(crate) fn scoreboard(
     pack_lines(&s.l("Compare"), &parts, &s.c1(" | "), MAX_LINE_LEN)
 }
 
+/// Compact skill names for the verbose line.
+pub(crate) fn short_name(name: HiscoreName) -> &'static str {
+    match name {
+        HiscoreName::Attack => "Att",
+        HiscoreName::Defence => "Def",
+        HiscoreName::Strength => "Str",
+        HiscoreName::Hitpoints => "HP",
+        HiscoreName::Ranged => "Range",
+        HiscoreName::Prayer => "Pray",
+        HiscoreName::Magic => "Mage",
+        HiscoreName::Cooking => "Cook",
+        HiscoreName::Woodcutting => "WC",
+        HiscoreName::Fletching => "Fletch",
+        HiscoreName::Fishing => "Fish",
+        HiscoreName::Firemaking => "FM",
+        HiscoreName::Crafting => "Craft",
+        HiscoreName::Smithing => "Smith",
+        HiscoreName::Mining => "Mine",
+        HiscoreName::Herblore => "Herb",
+        HiscoreName::Agility => "Agil",
+        HiscoreName::Thieving => "Thief",
+        HiscoreName::Slayer => "Slay",
+        HiscoreName::Farming => "Farm",
+        HiscoreName::Runecraft => "RC",
+        HiscoreName::Hunter => "Hunt",
+        HiscoreName::Construction => "Con",
+        HiscoreName::Sailing => "Sail",
+        _ => "",
+    }
+}
+
+fn header(a: &Player, b: &Player, s: &Source) -> String {
+    format!(
+        "{} {} {}",
+        s.c2(display_name(a)),
+        s.c1("vs"),
+        s.c2(display_name(b))
+    )
+}
+
+/// `{label} {a}–{b}`, player 1 tinted and player 2 reset to c2 so it never
+/// inherits the tint.
+fn dashed(s: &Source, label: &str, lead: Lead, a: &str, b: &str) -> String {
+    format!(
+        "{} {}{}",
+        s.c1(label),
+        tint(lead, a),
+        s.c2(format!("–{}", b))
+    )
+}
+
+/// The figure verbose shows for one side: the level for skills, the score
+/// (0 when unranked) otherwise.
+fn shown(listing: &Listing) -> String {
+    match listing {
+        Listing::Entry(e) => num(e.level),
+        Listing::SubEntry(_) => num(standing(listing).1),
+    }
+}
+
+/// Every row in the mode, `a–b`, wrapping onto further lines rather than
+/// dropping rows.
+pub(crate) fn verbose(
+    mode: Mode,
+    a: &Player,
+    b: &Player,
+    pairs: &[Pair],
+    s: &Source,
+) -> Vec<String> {
+    let bar = s.c1("|");
+    let mut parts = vec![format!("{} {}", header(a, b, s), bar)];
+
+    if mode == Mode::Stats {
+        let (oa, ob) = (overall(a), overall(b));
+        let total = Pair {
+            name: HiscoreName::Overall,
+            left: oa.clone(),
+            right: ob.clone(),
+        };
+        parts.push(format!(
+            "{} {}",
+            dashed(s, "Total", lead(&total), &num(oa.level()), &num(ob.level())),
+            bar
+        ));
+        let (ca, cb) = (combat_level(a), combat_level(b));
+        parts.push(format!(
+            "{} {}",
+            dashed(
+                s,
+                "Cmb",
+                lead_of(ca, cb),
+                &(ca.floor() as u32).to_string(),
+                &(cb.floor() as u32).to_string()
+            ),
+            bar
+        ));
+    }
+
+    for p in pairs {
+        let label = match mode {
+            Mode::Stats => short_name(p.name).to_string(),
+            _ => p.name.to_string(),
+        };
+        parts.push(dashed(
+            s,
+            &label,
+            lead(p),
+            &shown(&p.left),
+            &shown(&p.right),
+        ));
+    }
+
+    pack_lines(&s.l("Compare"), &parts, " ", MAX_LINE_LEN)
+}
+
+/// A value, or `–` when that side is unranked.
+fn or_dash(listing: &Listing, value: impl Into<f64>) -> String {
+    if is_unranked(listing) {
+        "–".to_string()
+    } else {
+        num(value)
+    }
+}
+
+/// Full figures for each `@term` match: level/XP/rank for skills, KC/rank
+/// otherwise, with the gap when there is one. Rank is never coloured.
+pub(crate) fn detail(a: &Player, b: &Player, pairs: &[Pair], s: &Source) -> Vec<String> {
+    let mut parts = vec![header(a, b, s)];
+
+    for p in pairs {
+        let l = lead(p);
+        let g = gap(p);
+        let gap_text = |skills: bool| {
+            if g == 0 {
+                String::new()
+            } else {
+                format!(" {}", s.p(signed(g, skills)))
+            }
+        };
+        let rank = format!(
+            "{} {} {} {}",
+            s.c1("Rank"),
+            s.c2(or_dash(&p.left, p.left.rank())),
+            s.c1("vs"),
+            s.c2(or_dash(&p.right, p.right.rank()))
+        );
+
+        match (&p.left, &p.right) {
+            (Listing::Entry(_), Listing::Entry(_)) => {
+                parts.push(versus(
+                    s,
+                    &format!("{}: Lvl", p.name),
+                    l,
+                    &or_dash(&p.left, p.left.level()),
+                    &or_dash(&p.right, p.right.level()),
+                ));
+                parts.push(format!(
+                    "{}{}",
+                    versus(
+                        s,
+                        "XP",
+                        l,
+                        &or_dash(&p.left, p.left.xp()),
+                        &or_dash(&p.right, p.right.xp())
+                    ),
+                    gap_text(true)
+                ));
+            }
+            _ => {
+                parts.push(format!(
+                    "{}{}",
+                    versus(
+                        s,
+                        &format!("{}: KC", p.name),
+                        l,
+                        &or_dash(&p.left, p.left.xp()),
+                        &or_dash(&p.right, p.right.xp())
+                    ),
+                    gap_text(false)
+                ));
+            }
+        }
+        parts.push(rank);
+    }
+
+    pack_lines(&s.l("Compare"), &parts, &s.c1(" | "), MAX_LINE_LEN)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -932,5 +1120,126 @@ mod tests {
             line.contains("no activity scores for either player"),
             "{line}"
         );
+    }
+
+    #[test]
+    fn short_names_cover_every_skill() {
+        for row in mode_rows(Mode::Stats) {
+            assert!(!short_name(row).is_empty(), "{row:?}");
+        }
+        assert_eq!(short_name(HiscoreName::Attack), "Att");
+        assert_eq!(short_name(HiscoreName::Sailing), "Sail");
+    }
+
+    fn verbose_text(mode: Mode, a: &Player, b: &Player, rows: &[HiscoreName]) -> Vec<String> {
+        let pairs = pair_rows(mode, rows, &a.listings, &b.listings);
+        verbose(mode, a, b, &pairs, &stub_source())
+    }
+
+    #[test]
+    fn verbose_lists_every_skill() {
+        let line = plain(&verbose_text(Mode::Stats, &sir_zac(), &dra(), &FOUR_SKILLS).join("\n"));
+        assert!(line.contains("Sir Zac vs dra |"), "{line}");
+        assert!(line.contains("Total 2,277–2,190 |"), "{line}");
+        assert!(line.contains("Cmb 86–89 |"), "{line}");
+        assert!(
+            line.contains("Att 99–99 Def 90–99 Str 99–99 Slay 99–82"),
+            "{line}"
+        );
+
+        let all = plain(
+            &verbose_text(Mode::Stats, &sir_zac(), &dra(), &mode_rows(Mode::Stats)).join("\n"),
+        );
+        for row in mode_rows(Mode::Stats) {
+            assert!(
+                all.contains(&format!(" {} ", short_name(row))),
+                "{row:?}: {all}"
+            );
+        }
+    }
+
+    #[test]
+    fn verbose_colours_player_one_only() {
+        let raw = verbose_text(Mode::Stats, &sir_zac(), &dra(), &[HiscoreName::Slayer]).join("\n");
+        assert!(raw.contains(&format!("{}99", GREEN)), "{raw:?}");
+        assert!(!raw.contains(&format!("{}82", GREEN)), "{raw:?}");
+    }
+
+    #[test]
+    fn verbose_wraps_instead_of_dropping() {
+        let rows = bosses::categories();
+        let kc = |base: u32| {
+            rows.iter()
+                .enumerate()
+                .map(|(i, n)| sub(*n, base + i as u32, 1))
+                .collect()
+        };
+        let a = player("Sir_Zac", &MAIN, kc(10_000));
+        let b = player("dra", &MAIN, kc(20_000));
+        let lines = verbose_text(Mode::Bosses, &a, &b, &rows);
+        assert!(lines.len() > 1);
+        for line in &lines {
+            assert!(line.len() <= MAX_LINE_LEN, "{}", line.len());
+        }
+        let all = plain(&lines.join("\n"));
+        for row in &rows {
+            assert!(all.contains(&format!("{} ", row)), "{row:?}");
+        }
+    }
+
+    fn detail_text(mode: Mode, a: &Player, b: &Player, rows: &[HiscoreName]) -> String {
+        let pairs = pair_rows(mode, rows, &a.listings, &b.listings);
+        plain(&detail(a, b, &pairs, &stub_source()).join("\n"))
+    }
+
+    #[test]
+    fn detail_skill_line() {
+        let a = player(
+            "Sir_Zac",
+            &MAIN,
+            vec![entry(HiscoreName::Slayer, 99, 13_034_431, 1_234)],
+        );
+        let b = player(
+            "dra",
+            &MAIN,
+            vec![entry(HiscoreName::Slayer, 82, 2_421_087, 98_765)],
+        );
+        let line = detail_text(Mode::Stats, &a, &b, &[HiscoreName::Slayer]);
+        assert!(line.contains("Sir Zac vs dra"), "{line}");
+        assert!(line.contains("Slayer: Lvl 99 vs 82"), "{line}");
+        assert!(
+            line.contains("XP 13,034,431 vs 2,421,087 (+10.6m)"),
+            "{line}"
+        );
+        assert!(line.contains("Rank 1,234 vs 98,765"), "{line}");
+    }
+
+    #[test]
+    fn detail_boss_line() {
+        let a = player(
+            "Sir_Zac",
+            &MAIN,
+            vec![sub(HiscoreName::Zulrah, 1_203, 5_432)],
+        );
+        let b = player("dra", &MAIN, vec![sub(HiscoreName::Zulrah, 591, 44_210)]);
+        let line = detail_text(Mode::Bosses, &a, &b, &[HiscoreName::Zulrah]);
+        assert!(line.contains("Zulrah: KC 1,203 vs 591 (+612)"), "{line}");
+        assert!(line.contains("Rank 5,432 vs 44,210"), "{line}");
+    }
+
+    #[test]
+    fn detail_unranked_is_a_dash() {
+        let a = player("Sir_Zac", &MAIN, vec![sub(HiscoreName::Vorkath, 401, 1)]);
+        let b = player("dra", &MAIN, vec![]);
+        let line = detail_text(Mode::Bosses, &a, &b, &[HiscoreName::Vorkath]);
+        assert!(line.contains("Vorkath: KC 401 vs – (+401)"), "{line}");
+        assert!(line.contains("Rank 1 vs –"), "{line}");
+    }
+
+    #[test]
+    fn detail_tied_row_has_no_gap() {
+        let a = player("Sir_Zac", &MAIN, vec![sub(HiscoreName::Zulrah, 5, 1)]);
+        let line = detail_text(Mode::Bosses, &a, &a, &[HiscoreName::Zulrah]);
+        assert!(line.contains("Zulrah: KC 5 vs 5 |"), "{line}");
     }
 }
