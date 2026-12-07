@@ -2,11 +2,11 @@ use anyhow::Result;
 use common::commas;
 use common::source::Source;
 
+use crate::colors::{GREEN, RED};
 use crate::common::{
     Entry, HiscoreName, Listing, MAX_SKILL_LEVEL, collect_hiscores, format_hours, get_ge_data,
     get_item_db, level_to_xp, price_of, short_gp, xp_to_level,
 };
-use crate::colors::{GREEN, RED};
 use crate::fish::{FISH, Fish, Stop, find_fish};
 use crate::items::{Mapping, Price};
 use crate::stats::{
@@ -170,7 +170,6 @@ fn fish_between(
         gp: gp.round() as i64,
     })
 }
-
 
 fn gp(amount: i64) -> String {
     gp_marked(amount, "")
