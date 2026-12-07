@@ -6,8 +6,14 @@
 //! command wherever they are typed.
 
 use crate::bosses;
-use crate::common::{Entry, HiscoreName, Listing, Listings, SubEntry, skill, skills};
-use crate::stats::{StatsFlags, stats_parameters, strip_stats_parameters};
+use crate::colors::{GREEN, RED, YELLOW};
+use crate::common::{
+    Entry, HiscoreName, Listing, Listings, SubEntry, get_cmb, short_xp, skill, skills,
+};
+use crate::stats::{AccountType, StatsFlags, stats_parameters, strip_stats_parameters};
+use crate::track::{MAX_LINE_LEN, pack_lines};
+use common::commas;
+use common::source::Source;
 use std::cmp::Ordering;
 
 /// Which hiscore rows are compared.
@@ -217,6 +223,231 @@ pub(crate) fn lead(pair: &Pair) -> Lead {
 /// Player 1 minus player 2: XP for skills, score otherwise.
 pub(crate) fn gap(pair: &Pair) -> i64 {
     standing(&pair.left).1 as i64 - standing(&pair.right).1 as i64
+}
+
+/// A looked-up player: their RSN as resolved, which hiscores they were read
+/// from, and the rows that came back.
+pub(crate) struct Player<'a> {
+    pub rsn: String,
+    pub account: &'a AccountType,
+    pub listings: Listings,
+}
+
+fn mode_tag(account: &AccountType) -> Option<&'static str> {
+    match account {
+        AccountType::Default => None,
+        AccountType::Iron => Some("iron"),
+        AccountType::Ultimate => Some("uim"),
+        AccountType::Hardcore => Some("hcim"),
+        AccountType::Deadman => Some("dmm"),
+        AccountType::Leagues => Some("leagues"),
+        AccountType::Tournament => Some("tourn"),
+        AccountType::OneDefence => Some("1def"),
+        AccountType::Skiller => Some("skiller"),
+        AccountType::FreshStart => Some("fresh"),
+    }
+}
+
+/// `Sir Zac`, or `Sir Zac (iron)` for anything but the main hiscores.
+pub(crate) fn display_name(p: &Player) -> String {
+    let name = p.rsn.replace('_', " ");
+    match mode_tag(p.account) {
+        Some(tag) => format!("{} ({})", name, tag),
+        None => name,
+    }
+}
+
+/// Player 1's number in the colour that says where they stand.
+pub(crate) fn tint(lead: Lead, text: &str) -> String {
+    let colour = match lead {
+        Lead::Ahead => GREEN,
+        Lead::Behind => RED,
+        Lead::Tied => YELLOW,
+    };
+    format!("{}{}", colour, text)
+}
+
+fn lead_of<T: PartialOrd>(a: T, b: T) -> Lead {
+    match a.partial_cmp(&b) {
+        Some(Ordering::Greater) => Lead::Ahead,
+        Some(Ordering::Less) => Lead::Behind,
+        _ => Lead::Tied,
+    }
+}
+
+fn num(n: impl Into<f64>) -> String {
+    commas(n.into(), "d")
+}
+
+fn signed(gap: i64, skills: bool) -> String {
+    let sign = if gap < 0 { "-" } else { "+" };
+    let size = gap.unsigned_abs() as f64;
+    if skills {
+        format!("{}{}", sign, short_xp(size))
+    } else {
+        format!("{}{}", sign, num(size))
+    }
+}
+
+/// `{label} {a} vs {b}` with player 1's figure tinted.
+fn versus(s: &Source, label: &str, lead: Lead, a: &str, b: &str) -> String {
+    format!(
+        "{} {} {} {}",
+        s.c1(label),
+        tint(lead, a),
+        s.c1("vs"),
+        s.c2(b)
+    )
+}
+
+fn overall(p: &Player) -> Listing {
+    p.listings.skill("Overall").unwrap_or(Listing::Entry(Entry {
+        name: HiscoreName::Overall,
+        rank: 0,
+        level: 0,
+        xp: 0,
+    }))
+}
+
+fn combat_level(p: &Player) -> f64 {
+    let level = |name: &str| p.listings.skill(name).map(|l| l.level()).unwrap_or(0);
+    get_cmb(
+        level("Attack"),
+        level("Strength"),
+        level("Defence"),
+        level("Hitpoints"),
+        level("Ranged"),
+        level("Prayer"),
+        level("Magic"),
+    )
+    .level
+}
+
+fn won_word(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Stats => "Skills",
+        Mode::Bosses => "Bosses",
+        Mode::Activities => "Activities",
+    }
+}
+
+/// `{name} +gap, {name} +gap ({player})` for the player's two biggest leads.
+fn leads_for(pairs: &[Pair], want: Lead, sign: i64, skills: bool, who: &str) -> Option<String> {
+    let mut leads: Vec<(&Pair, i64)> = pairs
+        .iter()
+        .filter(|p| lead(p) == want)
+        .map(|p| (p, gap(p) * sign))
+        .collect();
+    leads.sort_by(|a, b| b.1.cmp(&a.1));
+    if leads.is_empty() {
+        return None;
+    }
+    let rows = leads
+        .iter()
+        .take(2)
+        .map(|(p, g)| format!("{} {}", p.name, signed(*g, skills)))
+        .collect::<Vec<String>>()
+        .join(", ");
+    Some(format!("{} ({})", rows, who))
+}
+
+/// The default view: totals, rows won by each player, and biggest leads.
+pub(crate) fn scoreboard(
+    mode: Mode,
+    a: &Player,
+    b: &Player,
+    pairs: &[Pair],
+    s: &Source,
+) -> Vec<String> {
+    let (an, bn) = (display_name(a), display_name(b));
+    let mut parts = vec![format!("{} {} {}", s.c2(&an), s.c1("vs"), s.c2(&bn))];
+
+    if pairs.is_empty() && mode != Mode::Stats {
+        parts.push(s.c1(match mode {
+            Mode::Bosses => "no boss kills for either player",
+            _ => "no activity scores for either player",
+        }));
+        return pack_lines(&s.l("Compare"), &parts, &s.c1(" | "), MAX_LINE_LEN);
+    }
+
+    match mode {
+        Mode::Stats => {
+            let (oa, ob) = (overall(a), overall(b));
+            let total = Pair {
+                name: HiscoreName::Overall,
+                left: oa.clone(),
+                right: ob.clone(),
+            };
+            let (la, lb) = (oa.level(), ob.level());
+            let mut total_part = versus(s, "Total", lead(&total), &num(la), &num(lb));
+            if la != lb {
+                total_part.push_str(&format!(" {}", s.p(format!("{:+}", la as i64 - lb as i64))));
+            }
+            parts.push(total_part);
+            parts.push(versus(
+                s,
+                "XP",
+                lead_of(oa.xp(), ob.xp()),
+                &short_xp(oa.xp() as f64),
+                &short_xp(ob.xp() as f64),
+            ));
+            let (ca, cb) = (combat_level(a), combat_level(b));
+            parts.push(versus(
+                s,
+                "Cmb",
+                lead_of(ca, cb),
+                &(ca.floor() as u32).to_string(),
+                &(cb.floor() as u32).to_string(),
+            ));
+        }
+        Mode::Bosses => {
+            let sum = |f: fn(&Pair) -> &Listing| -> u64 {
+                pairs.iter().map(|p| standing(f(p)).1 as u64).sum()
+            };
+            let (ka, kb) = (sum(|p| &p.left), sum(|p| &p.right));
+            parts.push(versus(
+                s,
+                "Total KC",
+                lead_of(ka, kb),
+                &num(ka as f64),
+                &num(kb as f64),
+            ));
+        }
+        Mode::Activities => {}
+    }
+
+    let count = |want: Lead| pairs.iter().filter(|p| lead(p) == want).count();
+    let (won, lost, tied) = (count(Lead::Ahead), count(Lead::Behind), count(Lead::Tied));
+    let mut won_part = format!(
+        "{} {} {}, {} {}",
+        s.c1(format!("{} won:", won_word(mode))),
+        s.c2(&an),
+        s.c2(won),
+        s.c2(&bn),
+        s.c2(lost),
+    );
+    if tied > 0 {
+        won_part.push_str(&format!("{} {}", s.c1(", tied"), s.c2(tied)));
+    }
+    parts.push(won_part);
+
+    let skills = mode == Mode::Stats;
+    let leads: Vec<String> = [
+        leads_for(pairs, Lead::Ahead, 1, skills, &an),
+        leads_for(pairs, Lead::Behind, -1, skills, &bn),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !leads.is_empty() {
+        parts.push(format!(
+            "{} {}",
+            s.c1("Biggest leads:"),
+            s.c2(leads.join(", "))
+        ));
+    }
+
+    pack_lines(&s.l("Compare"), &parts, &s.c1(" | "), MAX_LINE_LEN)
 }
 
 #[cfg(test)]
@@ -482,5 +713,224 @@ mod tests {
     #[test]
     fn empty_search_is_the_whole_mode() {
         assert_eq!(search_rows(Mode::Bosses, ""), mode_rows(Mode::Bosses));
+    }
+
+    use crate::colors::{GREEN, YELLOW};
+    use crate::stats::AccountType;
+    use ::common::ColorResult;
+    use ::common::author::Author;
+    use ::common::source::Source;
+    use regex::Regex;
+    use std::os::raw::c_char;
+
+    extern "C" fn stub_color(_host: *const c_char, _colors: *const c_char) -> ColorResult {
+        ColorResult::default()
+    }
+
+    fn stub_source() -> Source {
+        Source::create(
+            "0",
+            Author::create("nick!ident@host", stub_color),
+            "compare",
+            "",
+        )
+    }
+
+    /// Strip IRC colour codes so assertions read as plain text.
+    fn plain(s: &str) -> String {
+        Regex::new(r"\x03\d{0,2}")
+            .unwrap()
+            .replace_all(s, "")
+            .to_string()
+    }
+
+    fn player(rsn: &str, account: &'static AccountType, listings: Vec<Listing>) -> Player<'static> {
+        Player {
+            rsn: rsn.to_string(),
+            account,
+            listings: Listings::new(listings),
+        }
+    }
+
+    const MAIN: AccountType = AccountType::Default;
+    const IRON: AccountType = AccountType::Iron;
+
+    fn sir_zac() -> Player<'static> {
+        player(
+            "Sir_Zac",
+            &MAIN,
+            vec![
+                entry(HiscoreName::Overall, 2_277, 450_000_000, 1),
+                entry(HiscoreName::Attack, 99, 13_034_431, 1),
+                entry(HiscoreName::Defence, 90, 5_346_332, 1),
+                entry(HiscoreName::Strength, 99, 14_034_431, 1),
+                entry(HiscoreName::Slayer, 99, 13_034_431, 1),
+            ],
+        )
+    }
+
+    fn dra() -> Player<'static> {
+        player(
+            "dra",
+            &MAIN,
+            vec![
+                entry(HiscoreName::Overall, 2_190, 320_000_000, 2),
+                entry(HiscoreName::Attack, 99, 13_034_431, 2),
+                entry(HiscoreName::Defence, 99, 13_034_431, 2),
+                entry(HiscoreName::Strength, 99, 13_034_431, 2),
+                entry(HiscoreName::Slayer, 82, 2_421_087, 2),
+            ],
+        )
+    }
+
+    const FOUR_SKILLS: [HiscoreName; 4] = [
+        HiscoreName::Attack,
+        HiscoreName::Defence,
+        HiscoreName::Strength,
+        HiscoreName::Slayer,
+    ];
+
+    fn board(mode: Mode, a: &Player, b: &Player, rows: &[HiscoreName]) -> String {
+        let pairs = pair_rows(mode, rows, &a.listings, &b.listings);
+        scoreboard(mode, a, b, &pairs, &stub_source()).join("\n")
+    }
+
+    #[test]
+    fn display_name_tags_non_main_modes() {
+        assert_eq!(
+            display_name(&player("Sir_Zac", &IRON, vec![])),
+            "Sir Zac (iron)"
+        );
+        assert_eq!(display_name(&player("dra", &MAIN, vec![])), "dra");
+    }
+
+    #[test]
+    fn stats_scoreboard_reads_like_a_result() {
+        let line = plain(&board(Mode::Stats, &sir_zac(), &dra(), &FOUR_SKILLS));
+        assert!(line.contains("Sir Zac vs dra"), "{line}");
+        assert!(line.contains("Total 2,277 vs 2,190 (+87)"), "{line}");
+        assert!(line.contains("XP 450.0m vs 320.0m"), "{line}");
+        assert!(
+            line.contains("Skills won: Sir Zac 2, dra 1, tied 1"),
+            "{line}"
+        );
+        assert!(
+            line.contains(
+                "Biggest leads: Slayer +10.6m, Strength +1.0m (Sir Zac), Defence +7.7m (dra)"
+            ),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn tied_segment_omitted_when_zero() {
+        let rows = [HiscoreName::Defence, HiscoreName::Slayer];
+        let line = plain(&board(Mode::Stats, &sir_zac(), &dra(), &rows));
+        assert!(line.contains("Skills won: Sir Zac 1, dra 1"), "{line}");
+        assert!(!line.contains("tied"), "{line}");
+    }
+
+    fn bosses_a() -> Player<'static> {
+        player(
+            "Sir_Zac",
+            &MAIN,
+            vec![
+                sub(HiscoreName::Zulrah, 1_203, 1),
+                sub(HiscoreName::Vorkath, 401, 1),
+                sub(HiscoreName::CoX, 10, 1),
+            ],
+        )
+    }
+
+    fn bosses_b() -> Player<'static> {
+        player(
+            "dra",
+            &MAIN,
+            vec![
+                sub(HiscoreName::Zulrah, 591, 2),
+                sub(HiscoreName::CoX, 5, 2),
+            ],
+        )
+    }
+
+    const THREE_BOSSES: [HiscoreName; 3] =
+        [HiscoreName::Zulrah, HiscoreName::Vorkath, HiscoreName::CoX];
+
+    #[test]
+    fn leads_cap_at_two_per_player_largest_first() {
+        let line = plain(&board(
+            Mode::Bosses,
+            &bosses_a(),
+            &bosses_b(),
+            &THREE_BOSSES,
+        ));
+        assert!(
+            line.contains("Biggest leads: Zulrah +612, Vorkath +401 (Sir Zac)"),
+            "{line}"
+        );
+        assert!(!line.contains("+5"), "{line}");
+        assert!(!line.contains("(dra)"), "{line}");
+    }
+
+    #[test]
+    fn player_one_total_is_green_when_ahead() {
+        let raw = board(Mode::Stats, &sir_zac(), &dra(), &FOUR_SKILLS);
+        assert!(raw.contains(&format!("{}2,277", GREEN)), "{raw:?}");
+    }
+
+    #[test]
+    fn same_player_both_sides_is_all_yellow_and_has_no_leads() {
+        let raw = board(Mode::Stats, &sir_zac(), &sir_zac(), &FOUR_SKILLS);
+        assert!(raw.contains(&format!("{}2,277", YELLOW)), "{raw:?}");
+        let line = plain(&raw);
+        assert!(
+            line.contains("Skills won: Sir Zac 0, Sir Zac 0, tied 4"),
+            "{line}"
+        );
+        assert!(!line.contains("Biggest leads"), "{line}");
+        assert!(!line.contains("(+0)"), "{line}");
+    }
+
+    #[test]
+    fn bosses_scoreboard_sums_kc() {
+        let line = plain(&board(
+            Mode::Bosses,
+            &bosses_a(),
+            &bosses_b(),
+            &THREE_BOSSES,
+        ));
+        assert!(line.contains("Total KC 1,614 vs 596"), "{line}");
+        assert!(line.contains("Bosses won: Sir Zac 3, dra 0"), "{line}");
+    }
+
+    #[test]
+    fn activities_have_no_total() {
+        let a = player(
+            "Sir_Zac",
+            &MAIN,
+            vec![
+                sub(HiscoreName::ClueScrollAll, 120, 1),
+                sub(HiscoreName::LMS, 5, 9),
+            ],
+        );
+        let b = player("dra", &MAIN, vec![sub(HiscoreName::LMS, 50, 3)]);
+        let rows = [HiscoreName::ClueScrollAll, HiscoreName::LMS];
+        let line = plain(&board(Mode::Activities, &a, &b, &rows));
+        assert!(!line.contains("Total"), "{line}");
+        assert!(line.contains("Activities won: Sir Zac 1, dra 1"), "{line}");
+    }
+
+    #[test]
+    fn no_rows_for_either_player_says_so() {
+        let a = player("Sir_Zac", &MAIN, vec![]);
+        let b = player("dra", &MAIN, vec![]);
+        let line = plain(&board(Mode::Bosses, &a, &b, &THREE_BOSSES));
+        assert!(line.contains("no boss kills for either player"), "{line}");
+        assert!(!line.contains("won"), "{line}");
+        let line = plain(&board(Mode::Activities, &a, &b, &[HiscoreName::LMS]));
+        assert!(
+            line.contains("no activity scores for either player"),
+            "{line}"
+        );
     }
 }
