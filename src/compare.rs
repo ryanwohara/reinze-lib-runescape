@@ -664,13 +664,20 @@ pub fn lookup(source: Source) -> Result<Vec<String>> {
         )]);
     };
 
-    let fetch = |side: &Side| {
-        let rsn = resolve_rsn(side.rsn.as_deref().unwrap_or(""), &source);
-        let listings = collect_hiscores(&rsn, &source, &side.flags);
-        (rsn, listings)
-    };
-    let (left_rsn, left) = fetch(&request.left);
-    let (right_rsn, right) = fetch(&request.right);
+    let resolve = |side: &Side| resolve_rsn(side.rsn.as_deref().unwrap_or(""), &source);
+    let (left_rsn, right_rsn) = (resolve(&request.left), resolve(&request.right));
+
+    // Checked before either lookup, so a self-compare costs no hiscores calls.
+    if same_player(&left_rsn, &right_rsn) {
+        return Ok(vec![format!(
+            "{} {}",
+            prefix,
+            source.c1("Pick two different players to compare")
+        )]);
+    }
+
+    let left = collect_hiscores(&left_rsn, &source, &request.left.flags);
+    let right = collect_hiscores(&right_rsn, &source, &request.right.flags);
 
     let failed: Vec<String> = [
         (&left_rsn, &left, &request.left),
@@ -741,6 +748,23 @@ pub(crate) fn respond(
     } else {
         scoreboard(mode, a, b, pairs, s)
     }
+}
+
+/// Whether two RSNs name the same account. Jagex treats names
+/// case-insensitively and spaces, underscores and hyphens as one character.
+pub(crate) fn same_player(a: &str, b: &str) -> bool {
+    let norm = |s: &str| {
+        s.chars()
+            .map(|c| {
+                if c == '_' || c == '-' {
+                    ' '
+                } else {
+                    c.to_ascii_lowercase()
+                }
+            })
+            .collect::<String>()
+    };
+    norm(a) == norm(b)
 }
 
 #[cfg(test)]
@@ -1419,5 +1443,14 @@ mod tests {
         let raw = board(Mode::Stats, &a, &b, &FOUR_SKILLS);
         let shown = format!("{}", ca.floor() as u32);
         assert!(raw.contains(&format!("{}{}", YELLOW, shown)), "{raw:?}");
+    }
+
+    #[test]
+    fn same_player_ignores_case_and_separators() {
+        assert!(same_player("Sir_Zac", "sir zac"));
+        assert!(same_player("Sir-Zac", "SIR_ZAC"));
+        assert!(same_player("dra", "dra"));
+        assert!(!same_player("Sir_Zac", "dra"));
+        assert!(!same_player("Sir_Zac", "SirZac"));
     }
 }

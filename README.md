@@ -45,7 +45,8 @@ caller's stored RSN — or IRC nick — when none is given.
   scoreboard (totals, rows won, biggest leads); `-v` lists every row with player
   one's number green/red/yellow when ahead/behind/tied; `@term` shows matching
   rows in detail. `^kc`/`^boss` compares bosses; any other `^word` compares
-  activities (clues, LMS, Colosseum, …).
+  activities (clues, LMS, Colosseum, …). Naming the same player twice is
+  refused before any hiscores lookup.
 - `-players` — Report OSRS and RS3 players online (and each side's share), the
   combined total, and total registered accounts, live from Jagex.
 
