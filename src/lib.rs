@@ -12,6 +12,7 @@ mod cmb_percent;
 mod collectionlog;
 mod colosseum;
 mod combat_est;
+mod compare;
 mod common;
 mod degrime;
 mod fairy;
