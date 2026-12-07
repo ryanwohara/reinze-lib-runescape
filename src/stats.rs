@@ -42,6 +42,9 @@ pub struct StatsFlags {
     /// commands that support narrowing to specific rows (currently `track`);
     /// ignored elsewhere.
     pub names: Vec<String>,
+    /// `-v`: verbose output, for commands that have a compact default
+    /// (currently `compare`); ignored elsewhere.
+    pub verbose: bool,
 }
 
 impl Default for StatsFlags {
@@ -56,6 +59,7 @@ impl Default for StatsFlags {
             end: 0,
             search: "".to_string(),
             names: vec![],
+            verbose: false,
         }
     }
 }
@@ -214,7 +218,7 @@ impl From<&str> for MutuallyExclusiveFlag {
 }
 
 pub fn get_stats_regex() -> Regex {
-    Regex::new(r"(?:^|\b|\s)(?:(-([serox]|[iuhdlt1]|sk|fs))|([<>=]=?)\s?([\d,.]+[kmb]?)|([#^])([\d,.]+[kmb]?)|(\^)([A-Za-z]\S*)|(@)(\S+))(?:\b|$)").unwrap()
+    Regex::new(r"(?:^|\b|\s)(?:(-([seroxv]|[iuhdlt1]|sk|fs))|([<>=]=?)\s?([\d,.]+[kmb]?)|([#^])([\d,.]+[kmb]?)|(\^)([A-Za-z]\S*)|(@)(\S+))(?:\b|$)").unwrap()
 }
 
 pub fn stats_parameters(query: &str) -> StatsFlags {
@@ -228,6 +232,7 @@ pub fn stats_parameters(query: &str) -> StatsFlags {
         end: 0,
         search: "".to_string(),
         names: vec![],
+        verbose: false,
     };
 
     for (_, [flag_identifier, detail]) in get_stats_regex()
@@ -248,6 +253,7 @@ pub fn stats_parameters(query: &str) -> StatsFlags {
             "-o" => stats.flag = MutuallyExclusiveFlag::Order,
             "-r" => stats.flag = MutuallyExclusiveFlag::Rank,
             "-e" | "-x" => stats.flag = MutuallyExclusiveFlag::Exp,
+            "-v" => stats.verbose = true,
             // Both caret forms share the identifier, so the detail decides:
             // a leading letter is a row filter, anything else is a start level.
             "^" if detail.starts_with(|c: char| c.is_ascii_alphabetic()) => {
@@ -570,6 +576,13 @@ pub fn lookup(s: Source) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dash_v_sets_verbose_and_is_stripped() {
+        assert!(stats_parameters("Sir Zac -v").verbose);
+        assert!(!stats_parameters("Sir Zac").verbose);
+        assert_eq!(strip_stats_parameters("Sir Zac -v").trim(), "Sir Zac");
+    }
     use ::common::ColorResult;
     use ::common::author::Author;
     use std::os::raw::c_char;
