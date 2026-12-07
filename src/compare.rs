@@ -375,13 +375,14 @@ pub(crate) fn scoreboard(
     match mode {
         Mode::Stats => {
             let (oa, ob) = (overall(a), overall(b));
-            let total = Pair {
-                name: HiscoreName::Overall,
-                left: oa.clone(),
-                right: ob.clone(),
-            };
             let (la, lb) = (oa.level(), ob.level());
-            let mut total_part = versus(s, "Total", lead(&total), &num(la), &num(lb));
+            let mut total_part = versus(
+                s,
+                "Total",
+                lead_of((la, oa.xp()), (lb, ob.xp())),
+                &num(la),
+                &num(lb),
+            );
             if la != lb {
                 total_part.push_str(&format!(" {}", s.p(format!("{:+}", la as i64 - lb as i64))));
             }
@@ -397,7 +398,7 @@ pub(crate) fn scoreboard(
             parts.push(versus(
                 s,
                 "Cmb",
-                lead_of(ca, cb),
+                lead_of(ca.floor(), cb.floor()),
                 &(ca.floor() as u32).to_string(),
                 &(cb.floor() as u32).to_string(),
             ));
@@ -526,14 +527,15 @@ pub(crate) fn verbose(
 
     if mode == Mode::Stats {
         let (oa, ob) = (overall(a), overall(b));
-        let total = Pair {
-            name: HiscoreName::Overall,
-            left: oa.clone(),
-            right: ob.clone(),
-        };
         parts.push(format!(
             "{} {}",
-            dashed(s, "Total", lead(&total), &num(oa.level()), &num(ob.level())),
+            dashed(
+                s,
+                "Total",
+                lead_of((oa.level(), oa.xp()), (ob.level(), ob.xp())),
+                &num(oa.level()),
+                &num(ob.level())
+            ),
             bar
         ));
         let (ca, cb) = (combat_level(a), combat_level(b));
@@ -542,7 +544,7 @@ pub(crate) fn verbose(
             dashed(
                 s,
                 "Cmb",
-                lead_of(ca, cb),
+                lead_of(ca.floor(), cb.floor()),
                 &(ca.floor() as u32).to_string(),
                 &(cb.floor() as u32).to_string()
             ),
@@ -709,15 +711,36 @@ pub fn lookup(source: Source) -> Result<Vec<String>> {
     }
     let pairs = pair_rows(request.mode, &rows, &a.listings, &b.listings);
 
+    Ok(respond(
+        request.mode,
+        &request.search,
+        request.verbose,
+        &a,
+        &b,
+        &pairs,
+        &source,
+    ))
+}
+
+/// Pick the view: detail for `@term`, verbose for `-v`, scoreboard otherwise.
+pub(crate) fn respond(
+    mode: Mode,
+    search: &str,
+    verbose_view: bool,
+    a: &Player,
+    b: &Player,
+    pairs: &[Pair],
+    s: &Source,
+) -> Vec<String> {
     // A match neither player is ranked in falls through to the scoreboard,
     // which says so, rather than a detail line with nothing after the names.
-    Ok(if !request.search.is_empty() && !pairs.is_empty() {
-        detail(&a, &b, &pairs, &source)
-    } else if request.verbose {
-        verbose(request.mode, &a, &b, &pairs, &source)
+    if !search.is_empty() && !pairs.is_empty() {
+        detail(a, b, pairs, s)
+    } else if verbose_view && !(pairs.is_empty() && mode != Mode::Stats) {
+        verbose(mode, a, b, pairs, s)
     } else {
-        scoreboard(request.mode, &a, &b, &pairs, &source)
-    })
+        scoreboard(mode, a, b, pairs, s)
+    }
 }
 
 #[cfg(test)]
@@ -1342,5 +1365,59 @@ mod tests {
             line.contains("Stats not found for Sir Zac and dra"),
             "{line}"
         );
+    }
+
+    #[test]
+    fn verbose_with_no_ranked_rows_says_so() {
+        let a = player("Sir_Zac", &MAIN, vec![]);
+        let b = player("dra", &MAIN, vec![]);
+        let pairs = pair_rows(Mode::Bosses, &THREE_BOSSES, &a.listings, &b.listings);
+        let line =
+            plain(&respond(Mode::Bosses, "", true, &a, &b, &pairs, &stub_source()).join("\n"));
+        assert!(line.contains("no boss kills for either player"), "{line}");
+    }
+
+    #[test]
+    fn total_colour_follows_the_figures_shown_even_when_overall_is_unranked() {
+        // Jagex can omit the Overall rank while still sending the total.
+        let a = player(
+            "Sir_Zac",
+            &MAIN,
+            vec![entry(HiscoreName::Overall, 1_200, 9_000_000, 0)],
+        );
+        let b = player(
+            "dra",
+            &IRON,
+            vec![entry(HiscoreName::Overall, 1_000, 5_000_000, 7)],
+        );
+        let raw = board(Mode::Stats, &a, &b, &FOUR_SKILLS);
+        assert!(raw.contains(&format!("{}1,200", GREEN)), "{raw:?}");
+        let raw = verbose_text(Mode::Stats, &a, &b, &FOUR_SKILLS).join("\n");
+        assert!(raw.contains(&format!("{}1,200", GREEN)), "{raw:?}");
+    }
+
+    #[test]
+    fn combat_colour_follows_the_floored_level_shown() {
+        // One Attack level apart: different fractional combat, same floored level.
+        let skills = |att: u32| {
+            vec![
+                entry(HiscoreName::Attack, att, 1, 1),
+                entry(HiscoreName::Strength, 99, 1, 1),
+                entry(HiscoreName::Defence, 99, 1, 1),
+                entry(HiscoreName::Hitpoints, 99, 1, 1),
+            ]
+        };
+        let a = player("Sir_Zac", &MAIN, skills(99));
+        let b = player("dra", &MAIN, skills(98));
+        let (ca, cb) = (combat_level(&a), combat_level(&b));
+        assert_eq!(
+            ca.floor(),
+            cb.floor(),
+            "fixture must floor to the same level: {ca} {cb}"
+        );
+        assert_ne!(ca, cb);
+        let raw = board(Mode::Stats, &a, &b, &FOUR_SKILLS);
+        let shown = format!("{}", ca.floor() as u32);
+        assert!(raw.contains(&format!("{}{}", YELLOW, shown)), "{raw:?}");
     }
 }
