@@ -68,6 +68,7 @@ boss\d*
 fairy
 kc\d*
 clues?\d*
+^compare\d*$
 co?mb(at)?%
 co?mb(at)?\d*$
 co?mb(at)?-?est
@@ -82,7 +83,7 @@ l(ast)?m(an)?s(tanding)?\d*
 level
 leagues?\d*
 lvl
-mp|money|moneyprinter|profit|printer|profitprinter
+^(mp|money|moneyprinter|profit|printer|profitprinter)\d*$
 (no)?burn
 npc
 params?
@@ -131,6 +132,7 @@ con(struction)?\d*$
 sail(ing)?\d*
 togw
 track\d*
+^vs\d*$
 wiki";
 
 #[unsafe(no_mangle)]
@@ -181,6 +183,7 @@ pub extern "C" fn exported(context: *const PluginContext) -> *mut c_char {
             "chef" => chef::lookup(source),
             "clue" | "clues" => clues::lookup(source),
             "combat" | "cmb" => stats::combat(source),
+            "compare" | "vs" => compare::lookup(source),
             "combatest" | "cmbest" | "cmb-est" | "combat-est" => combat_est::estimate(source),
             "cmb%" | "combat%" => cmb_percent::percent(source),
             "degrime" | "degrimy" => degrime::lookup(&source),
@@ -241,6 +244,7 @@ collectionlog[N]
 combat[N]
 combat-est
 combat%[N]
+compare[N]
 congrats
 degrime
 fairy
@@ -337,6 +341,10 @@ mod tests {
             "cmb-est",
             "cmb%",
             "combat%",
+            "compare",
+            "compare2",
+            "vs",
+            "vs2",
             "cmb%5",
             "combat-est",
             "degrime",

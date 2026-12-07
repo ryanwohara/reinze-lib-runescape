@@ -8,10 +8,12 @@
 use crate::bosses;
 use crate::colors::{GREEN, RED, YELLOW};
 use crate::common::{
-    Entry, HiscoreName, Listing, Listings, SubEntry, get_cmb, short_xp, skill, skills,
+    Entry, HiscoreName, Listing, Listings, SubEntry, collect_hiscores, get_cmb, resolve_rsn,
+    short_xp, skill, skills,
 };
 use crate::stats::{AccountType, StatsFlags, stats_parameters, strip_stats_parameters};
 use crate::track::{MAX_LINE_LEN, pack_lines};
+use anyhow::Result;
 use common::commas;
 use common::source::Source;
 use std::cmp::Ordering;
@@ -638,6 +640,86 @@ pub(crate) fn detail(a: &Player, b: &Player, pairs: &[Pair], s: &Source) -> Vec<
     pack_lines(&s.l("Compare"), &parts, &s.c1(" | "), MAX_LINE_LEN)
 }
 
+/// `[Compare] Stats not found for dra (iron)` — names only the players whose
+/// lookup failed.
+pub(crate) fn not_found(failed: &[String], s: &Source) -> String {
+    format!(
+        "{} {} {}",
+        s.l("Compare"),
+        s.c1("Stats not found for"),
+        s.c2(failed.join(" and "))
+    )
+}
+
+/// `+compare A, B` / `+vs A, B` / `+compare B` (caller vs B).
+pub fn lookup(source: Source) -> Result<Vec<String>> {
+    let prefix = source.l("Compare");
+    let Some(request) = parse_request(&source.query) else {
+        return Ok(vec![format!(
+            "{} {}",
+            prefix,
+            source.c1("Usage: +compare RSN, RSN [-v] [@term] [^kc | ^clues]")
+        )]);
+    };
+
+    let fetch = |side: &Side| {
+        let rsn = resolve_rsn(side.rsn.as_deref().unwrap_or(""), &source);
+        let listings = collect_hiscores(&rsn, &source, &side.flags);
+        (rsn, listings)
+    };
+    let (left_rsn, left) = fetch(&request.left);
+    let (right_rsn, right) = fetch(&request.right);
+
+    let failed: Vec<String> = [
+        (&left_rsn, &left, &request.left),
+        (&right_rsn, &right, &request.right),
+    ]
+    .iter()
+    .filter(|(_, listings, _)| listings.is_err())
+    .map(|(rsn, _, side)| {
+        display_name(&Player {
+            rsn: rsn.to_string(),
+            account: &side.flags.account_type,
+            listings: Listings::new(vec![]),
+        })
+    })
+    .collect();
+    if !failed.is_empty() {
+        return Ok(vec![not_found(&failed, &source)]);
+    }
+
+    let a = Player {
+        rsn: left_rsn,
+        account: &request.left.flags.account_type,
+        listings: left?,
+    };
+    let b = Player {
+        rsn: right_rsn,
+        account: &request.right.flags.account_type,
+        listings: right?,
+    };
+
+    let rows = search_rows(request.mode, &request.search);
+    if rows.is_empty() {
+        return Ok(vec![format!(
+            "{} {}",
+            prefix,
+            source.c1(format!("no match for '{}'", request.search))
+        )]);
+    }
+    let pairs = pair_rows(request.mode, &rows, &a.listings, &b.listings);
+
+    // A match neither player is ranked in falls through to the scoreboard,
+    // which says so, rather than a detail line with nothing after the names.
+    Ok(if !request.search.is_empty() && !pairs.is_empty() {
+        detail(&a, &b, &pairs, &source)
+    } else if request.verbose {
+        verbose(request.mode, &a, &b, &pairs, &source)
+    } else {
+        scoreboard(request.mode, &a, &b, &pairs, &source)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1241,5 +1323,24 @@ mod tests {
         let a = player("Sir_Zac", &MAIN, vec![sub(HiscoreName::Zulrah, 5, 1)]);
         let line = detail_text(Mode::Bosses, &a, &a, &[HiscoreName::Zulrah]);
         assert!(line.contains("Zulrah: KC 5 vs 5 |"), "{line}");
+    }
+
+    #[test]
+    fn not_found_names_only_failing_players() {
+        let line = plain(&not_found(&["dra (iron)".to_string()], &stub_source()));
+        assert!(line.contains("Stats not found for dra (iron)"), "{line}");
+        assert!(!line.contains("Sir Zac"), "{line}");
+    }
+
+    #[test]
+    fn not_found_joins_two_with_and() {
+        let line = plain(&not_found(
+            &["Sir Zac".to_string(), "dra".to_string()],
+            &stub_source(),
+        ));
+        assert!(
+            line.contains("Stats not found for Sir Zac and dra"),
+            "{line}"
+        );
     }
 }

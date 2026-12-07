@@ -38,6 +38,14 @@ caller's stored RSN — or IRC nick — when none is given.
   spaces don't work). An unresolvable token is reported inline as
   `no match for 'x'` beside the columns that did resolve; if every `^name`
   token is unresolvable, the command short-circuits and records no snapshot.
+- `+compare[N] [RSN [flags]], RSN [flags]` — Head-to-head hiscores for two
+  players (alias `+vs`). One name compares you against them. Account flags
+  (`-i`, `-u`, …) apply to the player on their side of the comma, so
+  `+compare Sir Zac -i, dra` is an ironman against a main. Default is a
+  scoreboard (totals, rows won, biggest leads); `-v` lists every row with player
+  one's number green/red/yellow when ahead/behind/tied; `@term` shows matching
+  rows in detail. `^kc`/`^boss` compares bosses; any other `^word` compares
+  activities (clues, LMS, Colosseum, …).
 - `-players` — Report OSRS and RS3 players online (and each side's share), the
   combined total, and total registered accounts, live from Jagex.
 
