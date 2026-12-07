@@ -42,8 +42,8 @@ caller's stored RSN — or IRC nick — when none is given.
   players (alias `+vs`). One name compares you against them. Account flags
   (`-i`, `-u`, …) apply to the player on their side of the comma, so
   `+compare Sir Zac -i, dra` is an ironman against a main. Default is a
-  scoreboard (totals, rows won, biggest leads); `-v` lists every row with player
-  one's number green/red/yellow when ahead/behind/tied; `@term` shows matching
+  scoreboard (totals, rows won, biggest leads); `-v` lists every row, the leader's
+  number green, the trailer's red, and both yellow on a tie; `@term` shows matching
   rows in detail. `^kc`/`^boss` compares bosses; any other `^word` compares
   activities (clues, LMS, Colosseum, …). Naming the same player twice is
   refused before any hiscores lookup.

@@ -259,7 +259,7 @@ pub(crate) fn display_name(p: &Player) -> String {
     }
 }
 
-/// Player 1's number in the colour that says where they stand.
+/// A figure in the colour that says where its player stands.
 pub(crate) fn tint(lead: Lead, text: &str) -> String {
     let colour = match lead {
         Lead::Ahead => GREEN,
@@ -291,14 +291,23 @@ fn signed(gap: i64, skills: bool) -> String {
     }
 }
 
-/// `{label} {a} vs {b}` with player 1's figure tinted.
+/// Player 2's standing on a row player 1 stands `lead` on.
+fn flip(lead: Lead) -> Lead {
+    match lead {
+        Lead::Ahead => Lead::Behind,
+        Lead::Behind => Lead::Ahead,
+        Lead::Tied => Lead::Tied,
+    }
+}
+
+/// `{label} {a} vs {b}`, each figure tinted by its own player's standing.
 fn versus(s: &Source, label: &str, lead: Lead, a: &str, b: &str) -> String {
     format!(
         "{} {} {} {}",
         s.c1(label),
         tint(lead, a),
         s.c1("vs"),
-        s.c2(b)
+        tint(flip(lead), b)
     )
 }
 
@@ -493,14 +502,14 @@ fn header(a: &Player, b: &Player, s: &Source) -> String {
     )
 }
 
-/// `{label} {a}–{b}`, player 1 tinted and player 2 reset to c2 so it never
-/// inherits the tint.
+/// `{label} {a}–{b}`, each figure tinted by its own player's standing.
 fn dashed(s: &Source, label: &str, lead: Lead, a: &str, b: &str) -> String {
     format!(
-        "{} {}{}",
+        "{} {}{}{}",
         s.c1(label),
         tint(lead, a),
-        s.c2(format!("–{}", b))
+        s.c1("–"),
+        tint(flip(lead), b)
     )
 }
 
@@ -1032,7 +1041,7 @@ mod tests {
         assert_eq!(search_rows(Mode::Bosses, ""), mode_rows(Mode::Bosses));
     }
 
-    use crate::colors::{GREEN, YELLOW};
+    use crate::colors::{GREEN, RED, YELLOW};
     use crate::stats::AccountType;
     use ::common::ColorResult;
     use ::common::author::Author;
@@ -1288,10 +1297,36 @@ mod tests {
     }
 
     #[test]
-    fn verbose_colours_player_one_only() {
+    fn verbose_colours_both_sides_by_who_leads() {
         let raw = verbose_text(Mode::Stats, &sir_zac(), &dra(), &[HiscoreName::Slayer]).join("\n");
         assert!(raw.contains(&format!("{}99", GREEN)), "{raw:?}");
-        assert!(!raw.contains(&format!("{}82", GREEN)), "{raw:?}");
+        assert!(raw.contains(&format!("{}82", RED)), "{raw:?}");
+    }
+
+    #[test]
+    fn player_two_is_green_when_they_lead() {
+        // Same level, dra has more Defence XP: red for Sir Zac, green for dra.
+        let raw = verbose_text(Mode::Stats, &sir_zac(), &dra(), &[HiscoreName::Defence]).join("\n");
+        assert!(raw.contains(&format!("{}90", RED)), "{raw:?}");
+        assert!(raw.contains(&format!("{}99", GREEN)), "{raw:?}");
+        let raw = board(Mode::Stats, &dra(), &sir_zac(), &FOUR_SKILLS);
+        assert!(raw.contains(&format!("{}2,277", GREEN)), "{raw:?}");
+        let a = player("Sir_Zac", &MAIN, vec![sub(HiscoreName::Zulrah, 5, 9)]);
+        let b = player("dra", &MAIN, vec![sub(HiscoreName::Zulrah, 50, 3)]);
+        let pairs = pair_rows(
+            Mode::Bosses,
+            &[HiscoreName::Zulrah],
+            &a.listings,
+            &b.listings,
+        );
+        let raw = detail(&a, &b, &pairs, &stub_source()).join("\n");
+        assert!(raw.contains(&format!("{}50", GREEN)), "{raw:?}");
+    }
+
+    #[test]
+    fn ties_are_yellow_on_both_sides() {
+        let raw = verbose_text(Mode::Stats, &sir_zac(), &dra(), &[HiscoreName::Attack]).join("\n");
+        assert_eq!(raw.matches(&format!("{}99", YELLOW)).count(), 2, "{raw:?}");
     }
 
     #[test]
